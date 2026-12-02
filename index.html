@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mecanum Drivebase Simulator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head><body>
+<header class="band top">
+<h1>Mecanum drivebase in a square room</h1>
+<p>A live physics model: brushed DC motor electrics, 45° roller friction with slip, weight transfer, and wall contact. Change any slider while it runs and watch slip, current and drift respond.</p>
+<div class="figs">
+<div class="fg"><span>Speed</span><b id="fSpeed">0.00 m/s</b></div>
+<div class="fg"><span>Acceleration</span><b id="fAcc">0.0 m/s²</b></div>
+<div class="fg"><span>Total motor current</span><b id="fCur">0.0 A</b></div>
+<div class="fg"><span>Wheels slipping</span><b id="fSlip">0 of 4</b></div>
+<div class="fg"><span>Net displacement</span><b id="fDisp">0.00 m</b></div>
+<div class="fg"><span id="driftLabel">Odometry drift</span><b id="fDrift">0.0 cm</b></div>
+</div>
+</header>
+
+<main class="band main">
+<section>
+<div class="arena"><canvas id="room" aria-label="Top-down view of the robot in the room"></canvas></div>
+<p class="hint" id="hint">Solid blue: true path. Dashed: where the selected odometry thinks the robot went. Orange wheels are slipping; arrows are roller contact forces. Click the room to send the robot to a point.</p>
+<div class="manual" id="manual">
+<div id="joy" tabindex="0" aria-label="Translation joystick"><div id="knob"></div></div>
+<div class="row"><button id="rl">⟲ Rotate left</button><button id="rr">Rotate right ⟳</button></div>
+<p class="hint" style="flex-basis:100%">Keys: W/S forward–back, A/D strafe, Q/E rotate (arrow keys also work).</p>
+</div>
+</section>
+
+<section>
+<h2>Wheels</h2>
+<table><thead><tr><th>Wheel</th><th>rpm</th><th>Current</th><th>Slip</th><th>Load</th><th>Grip</th></tr></thead><tbody id="wt"></tbody></table>
+
+<div class="ctl">
+<div class="seg" id="modeSeg" role="group" aria-label="Drive mode"><button data-v="route">Patrol route</button><button data-v="click">Click to go</button><button data-v="manual">Manual</button></div>
+<div class="sliders">
+<label class="f">Route<select id="route"></select></label>
+<label class="f">Odometry source<select id="odomsrc"><option value="encoder">Motor encoders (drive wheels)</option><option value="deadwheel">External dead wheels (free-spinning)</option></select></label>
+<label class="f">Robot navigates by<select id="nav"><option value="odom">Selected odometry (realistic)</option><option value="truth">Ground truth (perfect)</option></select></label>
+<label class="f">Wheel speed control<select id="loop"><option value="pi">Closed-loop PI per wheel</option><option value="open">Open-loop voltage</option></select></label>
+<label class="chk"><input type="checkbox" id="field"> Field-centric manual driving</label>
+</div>
+<div class="sliders" id="sliders"></div>
+<div class="insight" id="insight"></div>
+<div class="row"><span style="font-size:14px;color:var(--muted)">Presets</span><button data-p="base">Baseline</button><button data-p="slick">Slick floor</button><button data-p="aggr">Aggressive</button><button data-p="heavy">Heavy, tall CG</button></div>
+<div class="row"><button id="run">Pause</button><button id="reset">Reset</button><button id="resetodom">Reset odometry</button>
+<select id="speed" aria-label="Simulation speed"><option value="0.25">0.25× speed</option><option value="0.5">0.5× speed</option><option value="1" selected>1× speed</option><option value="2">2× speed</option></select>
+<button id="copy">Copy last 10 s as CSV</button><span id="msg"></span></div>
+<div class="row"><button id="rec">● Start logging</button><span id="recStatus" style="font-size:14px;color:var(--muted)">Not logging</span></div>
+<div class="gamepad" id="gamepad">
+<h3>Logitech F310 gamepad</h3>
+<p class="hint" id="gpStatus">No gamepad detected. Set the switch on the back of the F310 to X (XInput), plug it in, and press any button.</p>
+<p class="hint" id="gpLive"></p>
+<div id="gpBinds"></div>
+<div class="row"><button id="gpDefaults">Restore default bindings</button></div>
+<p class="hint">Left stick: drive. Right stick X: rotate. Bindings are saved in this browser.</p>
+</div>
+<textarea id="csvOut" hidden aria-label="CSV data"></textarea>
+</div>
+</section>
+</main>
+
+<section class="band" style="padding-top:0">
+<div class="charts">
+<div class="card"><h3>Motor current (A)</h3><div class="lg" id="lg1"></div><div class="fig"><canvas id="c1"></canvas></div></div>
+<div class="card"><h3>Wheel slip along roller axis (m/s)</h3><div class="lg" id="lg2"></div><div class="fig"><canvas id="c2"></canvas></div></div>
+<div class="card"><h3>Speed (m/s)</h3><div class="lg" id="lg3"></div><div class="fig"><canvas id="c3"></canvas></div></div>
+<div class="card"><h3>Body acceleration (m/s²)</h3><div class="lg" id="lg4"></div><div class="fig"><canvas id="c4"></canvas></div></div>
+<div class="card"><h3>Displacement (m)</h3><div class="lg" id="lg5"></div><div class="fig"><canvas id="c5"></canvas></div></div>
+<div class="card"><h3>Odometry drift and battery</h3><div class="lg" id="lg6"></div><div class="fig"><canvas id="c6"></canvas></div></div>
+</div>
+</section>
+
+<section class="band" style="padding-top:0">
+<details><summary>How the model works</summary>
+<div class="notes">
+<p><b>Chassis.</b> Planar rigid body (x, y, θ) with mass m and yaw inertia from a 0.46 × 0.47 m footprint. Wheelbase 0.336 m, track 0.40 m, 96 mm wheels. Integrated at 4 kHz.</p>
+<p><b>Rollers.</b> Each wheel's bottom roller spins freely, so the floor can only push along the roller axis <code>a</code> (±45°). Slip velocity is <code>s = v_contact·a − rω·aₓ</code>; force is <code>F = −μ(s)·N·tanh(s/0.03)</code>, with μ falling from the peak μs to the sliding μk as slip grows. A wheel is flagged as slipping above 0.05 m/s.</p>
+<p><b>Motors.</b> Brushed DC per wheel: <code>L di/dt = dV − Ri − Kₑ G ω</code>, torque <code>η G Kₜ i</code>. Defaults: 6000 rpm free, 20 A stall at 12 V (R = 0.6 Ω, Kₑ = Kₜ = 0.0191), 13.7:1 gearbox, 90 % efficiency. Battery has 30 mΩ internal resistance, so bus voltage sags under load.</p>
+<p><b>Wheel dynamics.</b> <code>J ω̇ = τ_motor − r F aₓ − rolling resistance − viscous loss</code>, with reflected rotor inertia G²J_rotor. The stiff friction term is integrated implicitly.</p>
+<p><b>Load transfer.</b> Normal load per wheel shifts with body-frame acceleration and CG height: <code>N = mg/4 ∓ m aₓ h / 4lₓ ∓ m a_y h / 4l_y</code>. Lighter wheels lose grip first.</p>
+<p><b>Control.</b> 100 Hz loop. Pose controller → body velocity with acceleration limit → mecanum inverse kinematics → per-wheel PI with feed-forward (or open-loop voltage). Duty is clamped so steady-state current stays under the current limit.</p>
+<p><b>Odometry.</b> Two sources, both always computed. <i>Motor encoders:</i> forward kinematics from the drive wheels, so every metre of wheel slip becomes drift. <i>External dead wheels:</i> three free-spinning pods (two parallel, one perpendicular) that feel only the chassis motion at their mounts, never motor torque, so they drift only from their own calibration error. Reset odometry snaps both estimates to the true pose.</p>
+<p><b>Walls.</b> Chassis corners contact walls through a stiff spring-damper with sliding friction, so bumps produce real torques and current spikes.</p>
+</div></details>
+</section>
+<div style="display:none"><i id="p-ink" style="color:var(--ink)"></i><i id="p-muted" style="color:var(--muted)"></i><i id="p-line" style="color:var(--line)"></i><i id="p-panel" style="color:var(--panel)"></i><i id="p-bg" style="color:var(--bg)"></i></div>
+<script src="ui.js"></script>
+</body></html>
